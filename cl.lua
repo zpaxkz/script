@@ -71,9 +71,9 @@ OldNameCall = hookmetamethod(game, "__namecall", function(self, ...)
 end)
 end)
 
-local orb = true
+local orb = false
 
-ASection:NewToggle("Auto Orb", "Touch you to orbs automatically", function(State)
+local autoOrbToggleObj = ASection:NewToggle("Auto Orb", "Touch you to orbs automatically", function(State)
     orb = State
 
     while orb and wait() do
@@ -93,9 +93,9 @@ end)
 end
 end)
 
-local Tp = true
+local Tp = false
 
-ASection:NewToggle("Auto OrbTP", "Teleports you to orbs automatically (portal relic)", function(State)
+local autoOrbTPToggleObj = ASection:NewToggle("Auto OrbTP", "Teleports you to orbs automatically (portal relic)", function(State)
     Tp = State
 task.spawn(function()
     while Tp and wait(0.1) do
@@ -118,9 +118,9 @@ task.spawn(function()
 end)
 end)
 
-local Acts = true
+local Acts = false
 
-ASection:NewToggle("Spam All Actives", "Spams all Actives", function(State)
+local spamActsToggleObj = ASection:NewToggle("Spam All Actives", "Spams all Actives", function(State)
 Acts = State
 
 while Acts and wait() do
@@ -141,9 +141,9 @@ game:GetService("ReplicatedStorage"):WaitForChild("Server"):FireServer(unpack(ar
 end
 end)
 
-local RebirthToggle = true
+local RebirthToggle = false
 
-ASection:NewToggle("Autobuy Rebirth when level 400", "Automatically Rebirth", function(State)
+local rebirthToggleObj = ASection:NewToggle("Autobuy Rebirth when level 400", "Automatically Rebirth", function(State)
 RebirthToggle = State
 
 while RebirthToggle and wait(0.1) do
@@ -179,6 +179,9 @@ local TP_DELAY = 0.15 -- time to wait on each part so the pickup registers
 local selectedGivers = {}
 -- Givers that already have a toggle in the UI (prevents duplicates)
 local listedGivers = {}
+-- Filled in by Load Config (Other tab); applied to toggles created afterwards
+local savedConfig = nil
+local materialToggleObjs = {} -- [giver key] = toggle object, for config load
 
 -- The list entry for a part is the folder directly under MaterialGivers that
 -- contains it (e.g. "Rocky Fruit", "Iron", "Mana Weed"), regardless of the inner
@@ -263,9 +266,16 @@ local function addGiverToggle(key)
 	listedGivers[key] = true
 	selectedGivers[key] = false
 
-	BSection:NewToggle(key, "Only collect " .. key, function(State)
+	local toggleObj = BSection:NewToggle(key, "Only collect " .. key, function(State)
 		selectedGivers[key] = State
 	end)
+	materialToggleObjs[key] = toggleObj
+
+	if toggleObj and savedConfig and savedConfig.MaterialGivers and savedConfig.MaterialGivers[key] then
+		task.spawn(function()
+			toggleObj:UpdateToggle(nil, true)
+		end)
+	end
 end
 
 -- List every type folder directly under MaterialGivers, even if it has
@@ -344,7 +354,7 @@ local function startGatherLoop()
 	end)
 end
 
-BSection:NewToggle("Gather Fruits", "Automatically gathers all fruits/trees", function(State)
+local gatherFruitsToggleObj = BSection:NewToggle("Gather Fruits", "Automatically gathers all fruits/trees", function(State)
 	Mats = State
 	if Mats then
 		startGatherLoop()
@@ -695,9 +705,9 @@ DSection:NewButton("Open all Chests", "Opens all the chests", function()
     end
 end)
 
-local BlubbToggle = true
+local BlubbToggle = false
 
-DSection:NewToggle("Autobuy Blubb's Pizza", "Automatically buys blubb's pizza", function(State)
+local blubbToggleObj = DSection:NewToggle("Autobuy Blubb's Pizza", "Automatically buys blubb's pizza", function(State)
 BlubbToggle = State
 local args = {
 [1] = "Buy5", [2]=workspace:WaitForChild("Stalls"):WaitForChild("Initus Bay"):WaitForChild("Item Shop"):WaitForChild("Shop"):WaitForChild("Blubb Pizza")
@@ -711,6 +721,207 @@ end
 end
 end)
 end)
+
+-- Rejoin / auto-execute / config ---------------------------------------------
+-- Set this to a raw link to this script (GitHub raw, gist, etc.) for Auto
+-- Execute to work: a running loadstring chunk can't read its own source, so
+-- the autoexec/queue loader can only fetch it from a URL. Left empty, Auto
+-- Execute warns instead of writing anything. (Alternatively, manually put
+-- LunaGUI.lua in your executor's autoexec folder.)
+local SCRIPT_URL = "https://raw.githubusercontent.com/zpaxkz/script/refs/heads/main/cl.lua"
+local CONFIG_FILE = "LunaGUI_Config.json"
+local autoExecuteEnabled = false
+local autoExecuteToggleObj = nil
+local autoLoadEnabled = true
+local autoLoadToggleObj = nil
+
+local function buildLoader()
+	if SCRIPT_URL == "" then
+		return nil
+	end
+	return string.format("loadstring(game:HttpGet(%q))()", SCRIPT_URL)
+end
+
+local function applyLoadedConfig()
+	if not savedConfig then
+		return
+	end
+
+	local function turnOn(toggleObj)
+		if toggleObj and toggleObj.UpdateToggle then
+			task.spawn(function()
+				toggleObj:UpdateToggle(nil, true)
+			end)
+		end
+	end
+
+	autoLoadEnabled = savedConfig.AutoLoad ~= false
+	if autoLoadToggleObj then
+		task.spawn(function()
+			autoLoadToggleObj:UpdateToggle(nil, autoLoadEnabled)
+		end)
+	end
+
+	if savedConfig.AutoOrb then turnOn(autoOrbToggleObj) end
+	if savedConfig.AutoOrbTP then turnOn(autoOrbTPToggleObj) end
+	if savedConfig.SpamAllActives then turnOn(spamActsToggleObj) end
+	if savedConfig.AutobuyRebirth then turnOn(rebirthToggleObj) end
+	if savedConfig.GatherFruits then turnOn(gatherFruitsToggleObj) end
+	if savedConfig.AutobuyBlubb then turnOn(blubbToggleObj) end
+	if savedConfig.AutoExecute then turnOn(autoExecuteToggleObj) end
+
+	if savedConfig.MaterialGivers then
+		for key, state in pairs(savedConfig.MaterialGivers) do
+			if state and materialToggleObjs[key] then
+				turnOn(materialToggleObjs[key])
+			end
+		end
+	end
+end
+
+local function loadConfig()
+	if not readfile then
+		warn("[Luna GUI] readfile is not available in this executor, cannot load config")
+		return false
+	end
+
+	local ok, contents = pcall(readfile, CONFIG_FILE)
+	if not ok then
+		warn("[Luna GUI] No saved config found (" .. CONFIG_FILE .. ")")
+		return false
+	end
+
+	local decodeOk, decoded = pcall(function()
+		return game:GetService("HttpService"):JSONDecode(contents)
+	end)
+	if not decodeOk or type(decoded) ~= "table" then
+		warn("[Luna GUI] Saved config is corrupt, ignoring it")
+		return false
+	end
+
+	savedConfig = decoded
+	applyLoadedConfig()
+	print("[Luna GUI] Config loaded")
+	return true
+end
+
+local function saveConfig()
+	if not writefile then
+		warn("[Luna GUI] writefile is not available in this executor, cannot save config")
+		return
+	end
+
+	local config = {
+		AutoOrb = orb,
+		AutoOrbTP = Tp,
+		SpamAllActives = Acts,
+		AutobuyRebirth = RebirthToggle,
+		GatherFruits = Mats,
+		AutobuyBlubb = BlubbToggle,
+		AutoExecute = autoExecuteEnabled,
+		AutoLoad = autoLoadEnabled,
+		MaterialGivers = {},
+	}
+	for key, state in pairs(selectedGivers) do
+		config.MaterialGivers[key] = state
+	end
+
+	local ok, err = pcall(function()
+		writefile(CONFIG_FILE, game:GetService("HttpService"):JSONEncode(config))
+	end)
+	if ok then
+		print("[Luna GUI] Config saved to " .. CONFIG_FILE)
+	else
+		warn("[Luna GUI] Config save failed: " .. tostring(err))
+	end
+end
+
+DSection:NewButton("Rejoin", "Rejoins the same server", function()
+	local TeleportService = game:GetService("TeleportService")
+	local LocalPlayer = game:GetService("Players").LocalPlayer
+	local ok = pcall(function()
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+	end)
+	if not ok then
+		pcall(function()
+			TeleportService:TeleportToPlace(game.PlaceId, LocalPlayer)
+		end)
+	end
+end)
+
+autoExecuteToggleObj = DSection:NewToggle("Auto Execute", "Writes an autoexec loader and queues this script to run again after teleports/rejoins (needs SCRIPT_URL set in the code)", function(State)
+	autoExecuteEnabled = State
+	local loader = buildLoader()
+	if not loader then
+		if State then
+			warn("[Luna GUI] Auto Execute: set SCRIPT_URL in the script code to a raw link of LunaGUI.lua first")
+		end
+		return
+	end
+
+	if State then
+		if writefile then
+			local ok, err = pcall(writefile, "autoexec/LunaGUI.lua", loader)
+			if not ok then
+				warn("[Luna GUI] Auto Execute: autoexec write failed: " .. tostring(err))
+			end
+		end
+		if queue_on_teleport then
+			pcall(queue_on_teleport, loader)
+		end
+		print("[Luna GUI] Auto Execute on: script will run on inject and after teleports/rejoins")
+	else
+		if delfile then
+			pcall(delfile, "autoexec/LunaGUI.lua")
+		end
+		print("[Luna GUI] Auto Execute off: autoexec file removed (an already-queued teleport loader may still run once)")
+	end
+end)
+
+autoLoadToggleObj = DSection:NewToggle("Auto Load", "Automatically load the saved config on startup", function(State)
+	autoLoadEnabled = State
+end)
+
+DSection:NewButton("Save Config", "Saves toggle + MaterialGiver settings to " .. CONFIG_FILE, function()
+	saveConfig()
+end)
+
+DSection:NewButton("Load Config", "Loads saved toggle + MaterialGiver settings", function()
+	loadConfig()
+end)
+
+-- Auto-load a saved config on startup, unless the saved config turned
+-- Auto Load off. With it off, savedConfig stays nil so toggles created
+-- later don't apply it either -- the Load Config button still can.
+local function peekSavedAutoLoad()
+	local ok, contents = pcall(readfile, CONFIG_FILE)
+	if not ok then
+		return true
+	end
+	local decodeOk, decoded = pcall(function()
+		return game:GetService("HttpService"):JSONDecode(contents)
+	end)
+	if not decodeOk or type(decoded) ~= "table" then
+		return true
+	end
+	return decoded.AutoLoad ~= false
+end
+
+local hasConfig = readfile and pcall(readfile, CONFIG_FILE)
+if hasConfig then
+	autoLoadEnabled = peekSavedAutoLoad()
+	if autoLoadEnabled then
+		loadConfig()
+	elseif autoLoadToggleObj then
+		task.spawn(function()
+			autoLoadToggleObj:UpdateToggle(nil, false)
+		end)
+	end
+elseif autoLoadToggleObj then
+	task.spawn(function()
+		autoLoadToggleObj:UpdateToggle(nil, true)
+	end)
+end
 
 local FTab = Window:NewTab("Stats")
 local FSection = FTab:NewSection("Stats")
