@@ -836,6 +836,46 @@ local function saveConfig()
 	end
 end
 
+DSection:NewButton("Server Hop", "Hops to a random different public server", function()
+	local TeleportService = game:GetService("TeleportService")
+	local LocalPlayer = game:GetService("Players").LocalPlayer
+
+	local ok, err = pcall(function()
+		local cursor = nil
+		for attempt = 1, 5 do -- try a few pages/servers in case they're full or closing
+			local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100" .. (cursor and ("&cursor=" .. cursor) or "")
+			local servers = game:GetService("HttpService"):JSONDecode(game:HttpGet(url))
+
+			local candidates = {}
+			for _, server in ipairs(servers.data) do
+				if server.id ~= game.JobId and server.playing < server.maxPlayers then
+					table.insert(candidates, server.id)
+				end
+			end
+
+			if #candidates > 0 then
+				TeleportService:TeleportToPlaceInstance(game.PlaceId, candidates[Random.new():NextInteger(1, #candidates)], LocalPlayer)
+				return
+			end
+
+			cursor = servers.nextPageCursor
+			if not cursor then
+				break
+			end
+		end
+
+		-- No other public server found: fall back to a fresh public server
+		TeleportService:TeleportToPlace(game.PlaceId, LocalPlayer)
+	end)
+
+	if not ok then
+		warn("[Luna GUI] Server hop failed: " .. tostring(err))
+		pcall(function()
+			TeleportService:TeleportToPlace(game.PlaceId, LocalPlayer)
+		end)
+	end
+end)
+
 DSection:NewButton("Rejoin", "Rejoins the same server", function()
 	local TeleportService = game:GetService("TeleportService")
 	local LocalPlayer = game:GetService("Players").LocalPlayer
