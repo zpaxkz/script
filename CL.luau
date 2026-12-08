@@ -728,7 +728,7 @@ end)
 -- the autoexec/queue loader can only fetch it from a URL. Left empty, Auto
 -- Execute warns instead of writing anything. (Alternatively, manually put
 -- LunaGUI.lua in your executor's autoexec folder.)
-local SCRIPT_URL = ""
+local SCRIPT_URL = "https://raw.githubusercontent.com/zpaxkz/script/refs/heads/main/CL.luau"
 local CONFIG_FILE = "LunaGUI_Config.json"
 local autoExecuteEnabled = false
 local autoExecuteToggleObj = nil
